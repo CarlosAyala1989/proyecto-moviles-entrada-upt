@@ -35,6 +35,26 @@ Las variables reales de esta instalación se prepararon localmente en
 administrador inicial. No compartir estas claves con la versión main.
 El ejemplo público `.env.example` no contiene contraseñas utilizables.
 
+Para la API alojada junto a MySQL en Dokploy, usar las **Internal Credentials**
+de la base. En esta instalación corresponden a:
+
+```dotenv
+DB_HOST=api-moviles-ii-api-seguridad-respaldo-c2dyxj
+DB_PORT=3306
+DB_DATABASE=respaldoseguridad
+DB_CONNECT_TIMEOUT_MS=15000
+DB_ACQUIRE_TIMEOUT_MS=20000
+```
+
+Conservar usuario, contraseña y claves de servidor de Environment. La IP pública
+con puerto 3479 es el acceso externo; no es necesario usarlo entre servicios.
+API y MySQL deben compartir una red de Dokploy para resolver el host interno.
+Guardar las variables y ejecutar **Deploy** para recrear la API con esos valores.
+El pool espera más que el establecimiento de conexión y registra los códigos de
+la causa subyacente. Para diagnosticar sin migrar ni modificar datos, ejecutar
+`npm run verificar:bd` en la terminal del contenedor de la API. La comprobación
+debe confirmar la conexión y las tablas; después, `/api/salud` debe responder 200.
+
 El Dockerfile instala Chromium y Tesseract, usa el usuario node y comprueba
 `/api/salud`. Al arrancar aplica migraciones, prepara GLOBAL y crea el administrador
 inicial si se proporcionan sus variables. Una clave de administrador existente

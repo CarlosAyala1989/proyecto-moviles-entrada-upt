@@ -1,6 +1,7 @@
 import { app } from './app.js';
 import { grupoConexiones, verificarConexionBaseDatos } from './config/database.js';
 import { entorno } from './config/env.js';
+import { describirErrorBaseDatos } from './config/diagnostico_bd.js';
 import { ejecutarMigraciones } from './base_datos/migraciones.js';
 import { asegurarAdministradorInicial } from './base_datos/administrador_inicial.js';
 import { iniciarDepuracionPrivacidad } from './modulos/cuenta/retencion.js';
@@ -20,6 +21,7 @@ try {
   });
 } catch (error) {
   console.error('La API no inició; falló la preparación de la base de datos:', error.message);
+  console.error(describirErrorBaseDatos(error));
   await grupoConexiones.end();
   process.exitCode = 1;
 }

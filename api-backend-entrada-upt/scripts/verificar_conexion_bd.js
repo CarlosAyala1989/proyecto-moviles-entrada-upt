@@ -1,5 +1,6 @@
 import { grupoConexiones } from '../src/config/database.js';
 import { entorno } from '../src/config/env.js';
+import { describirErrorBaseDatos } from '../src/config/diagnostico_bd.js';
 
 const tablasRequeridas = [
   'asignaciones_seguridad',
@@ -37,9 +38,8 @@ try {
     console.log(`Las ${tablasRequeridas.length} tablas requeridas están disponibles.`);
   }
 } catch (error) {
-  const codigo = error.cause?.code ?? error.code ?? 'ERROR_CONEXION';
-  console.error(`No se pudo conectar a la base de datos (${codigo}).`);
-  console.error('Revisa las variables DB_ de la API y la red compartida con MySQL.');
+  console.error('No se pudo conectar a la base de datos.');
+  console.error(describirErrorBaseDatos(error));
   process.exitCode = 1;
 } finally {
   await grupoConexiones.end();

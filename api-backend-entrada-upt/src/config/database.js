@@ -13,7 +13,8 @@ export const grupoConexiones = mariadb.createPool({
   connectionLimit: entorno.db.connectionLimit,
   // Lima no aplica horario de verano; el offset evita depender de tablas TZ SQL.
   timezone: '-05:00',
-  acquireTimeout: 10_000,
+  // Debe superar connectTimeout para conservar la causa del fallo de conexión.
+  acquireTimeout: entorno.db.acquireTimeout,
   insertIdAsNumber: true,
   bigIntAsNumber: true,
 });

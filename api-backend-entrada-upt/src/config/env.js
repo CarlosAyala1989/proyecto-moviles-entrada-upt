@@ -59,6 +59,17 @@ function enteroPositivo(valor, nombre, valorPredeterminado) {
   return valorConvertido;
 }
 
+const tiempoConexionBd = enteroPositivo(
+  process.env.DB_CONNECT_TIMEOUT_MS, 'DB_CONNECT_TIMEOUT_MS', 10_000,
+);
+const tiempoEsperaBd = enteroPositivo(
+  process.env.DB_ACQUIRE_TIMEOUT_MS, 'DB_ACQUIRE_TIMEOUT_MS',
+  Math.max(20_000, tiempoConexionBd + 5_000),
+);
+if (tiempoEsperaBd <= tiempoConexionBd) {
+  throw new Error('DB_ACQUIRE_TIMEOUT_MS debe ser mayor que DB_CONNECT_TIMEOUT_MS.');
+}
+
 const canalSoporteAcceso = (process.env.CANAL_SOPORTE_ACCESO
   ?? 'Acércate al personal de seguridad de la puerta.').trim();
 if (!canalSoporteAcceso || canalSoporteAcceso.length > 500) {
@@ -116,7 +127,8 @@ export const entorno = Object.freeze({
     database: process.env.DB_DATABASE,
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
-    connectTimeout: enteroPositivo(process.env.DB_CONNECT_TIMEOUT_MS, 'DB_CONNECT_TIMEOUT_MS', 10_000),
+    connectTimeout: tiempoConexionBd,
+    acquireTimeout: tiempoEsperaBd,
     allowPublicKeyRetrieval: process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true',
     cachingRsaPublicKey: process.env.DB_CACHING_RSA_PUBLIC_KEY || undefined,
     connectionLimit: enteroPositivo(
