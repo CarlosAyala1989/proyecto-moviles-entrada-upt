@@ -23,6 +23,6 @@ export class ServicioEliminacionIntranet {
   }
 
   consultar({ id, verificador }) { return this.repositorio.consultar(id, hash(verificador)); }
-  confirmar({ id, verificador }) { return this.repositorio.confirmar(id, hash(verificador)); }
+  confirmar({ id, verificador }) { return this.repositorio.programar(id, hash(verificador)); }
   cancelar({ id, verificador }) { return this.repositorio.cancelar(id, hash(verificador)); }
 }

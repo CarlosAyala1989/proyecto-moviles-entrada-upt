@@ -48,6 +48,10 @@ export async function conservarRestriccionAlEliminar(conexion, usuario) {
   );
 }
 
+export async function borrarRestriccionDefinitiva(conexion, codigo) {
+  await conexion.query('DELETE FROM restricciones_identidad_eliminada WHERE identidad_hash = ?', [referencia(codigo, claveRestricciones())]);
+}
+
 export async function exigirRegistroSinRestriccion(conexion, codigo) {
   const [total] = await conexion.query('SELECT COUNT(*) AS total FROM restricciones_identidad_eliminada WHERE expira_en > CURRENT_TIMESTAMP(3)');
   // Preserva el registro existente cuando aún no se ha utilizado este módulo.

@@ -10,7 +10,7 @@ export class RepositorioEliminacionCuenta {
 
   async crearVerificadaIntranet({ id, codigo, navegadorHash, expiraEn }) {
     await this.limpiarExpiradas();
-    const [cantidad] = await this.pool.query('SELECT COUNT(*) AS total FROM solicitudes_eliminacion_cuenta');
+    const [cantidad] = await this.pool.query('SELECT COUNT(*) AS total FROM solicitudes_eliminacion_cuenta WHERE programada_para IS NULL');
     if (cantidad.total >= 500) throw error('ELIMINACION_SATURADA', 'Hay demasiadas verificaciones. Inténtalo más tarde.', 429);
     const conexion = await this.pool.getConnection();
     try {
@@ -29,7 +29,7 @@ export class RepositorioEliminacionCuenta {
 
   async crear(datos) {
     await this.limpiarExpiradas();
-    const [cantidad] = await this.pool.query('SELECT COUNT(*) AS total FROM solicitudes_eliminacion_cuenta');
+    const [cantidad] = await this.pool.query('SELECT COUNT(*) AS total FROM solicitudes_eliminacion_cuenta WHERE programada_para IS NULL');
     if (cantidad.total >= 500) throw error('ELIMINACION_SATURADA', 'Hay demasiadas verificaciones. Inténtalo más tarde.', 429);
     await this.pool.query(
       `INSERT INTO solicitudes_eliminacion_cuenta
@@ -92,17 +92,59 @@ export class RepositorioEliminacionCuenta {
 
   async consultar(id, navegadorHash) {
     const [fila] = await this.pool.query(
-      `SELECT s.estado, s.error_codigo, s.completada_en, u.nombres, u.apellidos, u.correo_institucional, u.codigo_institucional
+      `SELECT s.estado, s.error_codigo, s.completada_en, s.programada_para, u.nombres, u.apellidos, u.correo_institucional, u.codigo_institucional
        FROM solicitudes_eliminacion_cuenta s LEFT JOIN usuarios u ON u.id = s.usuario_id
        WHERE s.id = ? AND s.navegador_hash = ? AND s.expira_en > CURRENT_TIMESTAMP(3)`, [id, navegadorHash],
     );
     if (!fila) throw error('SOLICITUD_EXPIRADA', 'La verificación no es válida o venció. Inicia otra vez.', 410);
     return {
-      estado: fila.estado,
+      estado: fila.estado === 'PROCESANDO' && fila.programada_para ? 'PROGRAMADA' : fila.estado,
+      ...(fila.programada_para ? { programada_para: fila.programada_para } : {}),
       ...(fila.estado === 'LISTA' ? { cuenta: { nombre: [fila.nombres, fila.apellidos].filter(Boolean).join(' '), correo: fila.correo_institucional, codigo: fila.codigo_institucional } } : {}),
       ...(fila.estado === 'ERROR' ? { codigo: fila.error_codigo } : {}),
       ...(fila.estado === 'COMPLETADA' ? { completada_en: fila.completada_en } : {}),
     };
+  }
+
+  async programar(id, navegadorHash) {
+    const conexion = await this.pool.getConnection();
+    try {
+      await conexion.beginTransaction();
+      const [referencia] = await conexion.query('SELECT usuario_id FROM solicitudes_eliminacion_cuenta WHERE id = ? AND navegador_hash = ? AND expira_en > CURRENT_TIMESTAMP(3)', [id, navegadorHash]);
+      if (!referencia) throw error('SOLICITUD_EXPIRADA', 'La verificación no es válida o venció. Inicia otra vez.', 410);
+      // El trabajador y todas las confirmaciones bloquean primero la misma cuenta.
+      const [usuario] = referencia.usuario_id ? await conexion.query('SELECT * FROM usuarios WHERE id = ? FOR UPDATE', [referencia.usuario_id]) : [];
+      const [solicitud] = await conexion.query(
+        `SELECT * FROM solicitudes_eliminacion_cuenta WHERE id = ? AND navegador_hash = ?
+         AND expira_en > CURRENT_TIMESTAMP(3) FOR UPDATE`, [id, navegadorHash],
+      );
+      if (!solicitud) throw error('SOLICITUD_EXPIRADA', 'La verificación no es válida o venció. Inicia otra vez.', 410);
+      if (solicitud.estado === 'COMPLETADA' || (solicitud.estado === 'PROCESANDO' && solicitud.programada_para)) {
+        await conexion.commit();
+        return { estado: solicitud.estado === 'COMPLETADA' ? 'COMPLETADA' : 'PROGRAMADA', programada_para: solicitud.programada_para, completada_en: solicitud.completada_en };
+      }
+      if (solicitud.estado !== 'LISTA' || !solicitud.usuario_id) throw error('VERIFICACION_REQUERIDA', 'Primero verifica tu cuenta institucional.', 403);
+      if (!usuario) throw error('CUENTA_NO_ENCONTRADA', 'La cuenta ya no está disponible.', 404);
+      await this.exigirCuentaEstudiante(conexion, usuario.id);
+      // Una segunda confirmación, incluso desde otro navegador, no reinicia los 30 días.
+      await conexion.query(
+        `INSERT INTO eliminaciones_programadas (usuario_id, programada_para)
+         VALUES (?, TIMESTAMPADD(DAY, 30, CURRENT_TIMESTAMP(3)))
+         ON DUPLICATE KEY UPDATE usuario_id = VALUES(usuario_id)`, [usuario.id],
+      );
+      const [programacion] = await conexion.query('SELECT programada_para FROM eliminaciones_programadas WHERE usuario_id = ?', [usuario.id]);
+      await conexion.query("UPDATE usuarios SET estado = 'INACTIVO', estado_autorizacion = 'DENEGADO' WHERE id = ?", [usuario.id]);
+      await conexion.query("UPDATE sesiones SET estado = 'REVOCADA', revocada_en = CURRENT_TIMESTAMP(3) WHERE usuario_id = ? AND estado <> 'REVOCADA'", [usuario.id]);
+      await conexion.query("UPDATE credenciales_acceso SET estado = 'REVOCADA', revocada_en = CURRENT_TIMESTAMP(3) WHERE usuario_id = ? AND estado <> 'REVOCADA'", [usuario.id]);
+      await conexion.query("UPDATE dispositivos SET estado = 'REVOCADO', secreto_qr_cifrado = NULL WHERE usuario_id = ?", [usuario.id]);
+      await conexion.query(
+        `UPDATE solicitudes_eliminacion_cuenta SET estado = 'PROCESANDO', programada_para = ?,
+         expira_en = TIMESTAMPADD(DAY, 1, ?) WHERE id = ?`, [programacion.programada_para, programacion.programada_para, id],
+      );
+      await conexion.commit();
+      return { estado: 'PROGRAMADA', programada_para: programacion.programada_para };
+    } catch (fallo) { await conexion.rollback(); throw fallo; }
+    finally { conexion.release(); }
   }
 
   async confirmar(id, navegadorHash) {
@@ -183,7 +225,11 @@ export class RepositorioEliminacionCuenta {
   }
 
   async cancelar(id, navegadorHash) {
-    await this.pool.query('DELETE FROM solicitudes_eliminacion_cuenta WHERE id = ? AND navegador_hash = ?', [id, navegadorHash]);
+    const resultado = await this.pool.query('DELETE FROM solicitudes_eliminacion_cuenta WHERE id = ? AND navegador_hash = ? AND programada_para IS NULL', [id, navegadorHash]);
+    if (!resultado.affectedRows) {
+      const [confirmada] = await this.pool.query('SELECT id FROM solicitudes_eliminacion_cuenta WHERE id = ? AND navegador_hash = ? AND programada_para IS NOT NULL', [id, navegadorHash]);
+      if (confirmada) throw error('ELIMINACION_CONFIRMADA', 'La eliminación ya está confirmada y se ejecutará en la fecha indicada.');
+    }
     return { estado: 'CANCELADA' };
   }
 }

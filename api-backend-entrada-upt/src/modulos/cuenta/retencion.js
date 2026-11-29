@@ -1,4 +1,5 @@
 import { grupoConexiones } from '../../config/database.js';
+import { ejecutarEliminacionesProgramadas } from './eliminacion_programada.js';
 
 export const RETENCION_DIAS = 30;
 
@@ -65,9 +66,11 @@ export async function depurarDatosEstudiantes(pool = grupoConexiones) {
 }
 
 export function iniciarDepuracionPrivacidad() {
-  const ejecutar = () => depurarDatosEstudiantes().catch(() => console.error('No se pudo completar la depuración de privacidad; se reintentará.'));
+  const ejecutar = () => ejecutarEliminacionesProgramadas()
+    .then(() => depurarDatosEstudiantes())
+    .catch(() => console.error('No se pudo completar el borrado programado o la depuración de privacidad; se reintentará.'));
   void ejecutar();
-  const temporizador = setInterval(ejecutar, 15 * 60 * 1000);
+  const temporizador = setInterval(ejecutar, 60 * 1000);
   temporizador.unref();
   return () => clearInterval(temporizador);
 }

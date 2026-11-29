@@ -14,6 +14,8 @@ describe('API de control de acceso', () => {
 
     assert.equal(respuesta.body.nombre, 'API Entrada UPT');
     assert.equal(respuesta.body.version, '1.0.0');
+    assert.equal(respuesta.body.autenticacion_estudiante, 'INTRANET');
+    assert.equal(respuesta.body.eliminacion_cuenta_plazo_dias, 30);
   });
 
   it('informa que MariaDB está disponible', async () => {

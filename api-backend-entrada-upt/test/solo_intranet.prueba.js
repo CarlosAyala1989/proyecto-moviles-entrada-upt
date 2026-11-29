@@ -7,6 +7,7 @@ import { ServicioIntranetUpt } from '../src/modulos/registro_estudiante/servicio
 import { RepositorioEliminacionCuenta } from '../src/modulos/cuenta/eliminacion.repositorio.js';
 import { grupoConexiones as db } from '../src/config/database.js';
 import { ErrorHttp } from '../src/middleware/manejo_errores.js';
+import { ejecutarEliminacionesProgramadas } from '../src/modulos/cuenta/eliminacion_programada.js';
 
 const codigos = [];
 const solicitudes = [];
@@ -95,30 +96,80 @@ describe('Variante sin Google: intranet, sesiones y eliminación', () => {
     assert.equal(fila.estado_autorizacion, 'DENEGADO');
   });
 
-  it('exige titularidad y confirmación; borra y revoca sesiones sin borrar una cuenta recreada', async () => {
+  it('programa a 30 días, revoca de inmediato y no permite reactivar ni prorrogar la cuenta', async () => {
     const codigo = codigoNuevo();
     const acceso = (await login(codigo)).body.datos.sesion;
+    await request(app).post('/api/codigos-qr').auth(acceso.token_acceso, { type: 'bearer' }).send({}).expect(201);
     const c = await prepararBorrado(codigo);
     await request(app).post('/api/cuenta/eliminacion/confirmar').send({ ...c, confirmacion: 'NO' }).expect(400);
     await request(app).post('/api/cuenta/eliminacion/confirmar').send({ ...c, verificador: randomBytes(32).toString('base64url'), confirmacion: 'ELIMINAR' }).expect(410);
     const consulta = await request(app).post('/api/cuenta/eliminacion/estado').send(c).expect(200);
     assert.equal(consulta.body.datos.cuenta.codigo, codigo);
-    await request(app).post('/api/cuenta/eliminacion/confirmar').send({ ...c, confirmacion: 'ELIMINAR' }).expect(200);
+    const confirmada = await request(app).post('/api/cuenta/eliminacion/confirmar').send({ ...c, confirmacion: 'ELIMINAR' }).expect(200);
+    assert.equal(confirmada.body.datos.estado, 'PROGRAMADA');
+    const fecha = confirmada.body.datos.programada_para;
+    const diferencia = new Date(fecha).getTime() - Date.now();
+    assert.ok(diferencia > 30 * 86400000 - 5000 && diferencia <= 30 * 86400000);
     await request(app).get('/api/autenticacion/sesion').auth(acceso.token_acceso, { type: 'bearer' }).expect(401);
-    const nueva = await login(codigo);
-    assert.notEqual(nueva.body.datos.sesion.usuario.id, acceso.usuario.id);
-    await request(app).post('/api/cuenta/eliminacion/confirmar').send({ ...c, confirmacion: 'ELIMINAR' }).expect(200);
-    await request(app).get('/api/autenticacion/sesion').auth(nueva.body.datos.sesion.token_acceso, { type: 'bearer' }).expect(200);
+    await request(app).post('/api/autenticacion/renovar-sesion').send({ token_renovacion: acceso.token_renovacion }).expect(401);
+    assert.equal((await login(codigo, 403)).body.error.codigo, 'CUENTA_EN_ELIMINACION');
+    const [qr] = await db.query('SELECT estado FROM credenciales_acceso WHERE usuario_id = ?', [acceso.usuario.id]);
+    assert.equal(qr.estado, 'REVOCADA');
+    assert.equal(await ejecutarEliminacionesProgramadas(db), 0);
+    const otra = await prepararBorrado(codigo);
+    const repetidas = await Promise.all([c, otra].map((credencial) => request(app).post('/api/cuenta/eliminacion/confirmar').send({ ...credencial, confirmacion: 'ELIMINAR' }).expect(200)));
+    for (const repetida of repetidas) assert.equal(repetida.body.datos.programada_para, fecha);
+    await request(app).post('/api/cuenta/eliminacion/cancelar').send(c).expect(409);
+    const recibo = await request(app).post('/api/cuenta/eliminacion/estado').send(c).expect(200);
+    assert.equal(recibo.body.datos.estado, 'PROGRAMADA');
+    assert.equal(recibo.body.datos.cuenta, undefined);
+    await db.query('UPDATE eliminaciones_programadas SET programada_para = TIMESTAMPADD(SECOND, -1, CURRENT_TIMESTAMP(3)) WHERE usuario_id = ?', [acceso.usuario.id]);
+    assert.equal(await ejecutarEliminacionesProgramadas(db), 1);
+    assert.equal(await ejecutarEliminacionesProgramadas(db), 0);
+    assert.equal((await db.query('SELECT id FROM usuarios WHERE id = ?', [acceso.usuario.id])).length, 0);
+    assert.equal((await request(app).post('/api/cuenta/eliminacion/estado').send(c).expect(200)).body.datos.estado, 'COMPLETADA');
+    const nueva = (await login(codigo)).body.datos.sesion;
+    assert.notEqual(nueva.usuario.id, acceso.usuario.id);
+    assert.equal((await request(app).post('/api/cuenta/eliminacion/confirmar').send({ ...c, confirmacion: 'ELIMINAR' }).expect(200)).body.datos.estado, 'COMPLETADA');
+    await request(app).get('/api/autenticacion/sesion').auth(nueva.token_acceso, { type: 'bearer' }).expect(200);
   });
 
-  it('permite borrar una cuenta bloqueada y conserva su restricción por separado', async () => {
+  it('borra una cuenta bloqueada al vencer el plazo sin retener una restricción posterior', async () => {
     const codigo = codigoNuevo();
-    await login(codigo);
+    const sesion = (await login(codigo)).body.datos.sesion;
     await db.query("UPDATE usuarios SET estado = 'BLOQUEADO' WHERE codigo_institucional = ?", [codigo]);
     const c = await prepararBorrado(codigo);
     await request(app).post('/api/cuenta/eliminacion/confirmar').send({ ...c, confirmacion: 'ELIMINAR' }).expect(200);
     const r = await login(codigo, 403);
-    assert.equal(r.body.error.codigo, 'RESTRICCION_INSTITUCIONAL_VIGENTE');
+    assert.equal(r.body.error.codigo, 'CUENTA_EN_ELIMINACION');
+    await db.query('UPDATE eliminaciones_programadas SET programada_para = TIMESTAMPADD(SECOND, -1, CURRENT_TIMESTAMP(3)) WHERE usuario_id = ?', [sesion.usuario.id]);
+    await ejecutarEliminacionesProgramadas(db);
+    await login(codigo);
+  });
+
+  it('conserva la cola al expirar una verificación y recupera el trabajo tras un fallo SQL', async () => {
+    const codigo = codigoNuevo();
+    const acceso = (await login(codigo)).body.datos.sesion;
+    const c = await prepararBorrado(codigo);
+    await request(app).post('/api/cuenta/eliminacion/confirmar').send({ ...c, confirmacion: 'ELIMINAR' }).expect(200);
+    await db.query('UPDATE solicitudes_eliminacion_cuenta SET expira_en = TIMESTAMPADD(SECOND, -1, CURRENT_TIMESTAMP(3)) WHERE id = ?', [c.id]);
+    await repo.limpiarExpiradas();
+    await db.query('UPDATE eliminaciones_programadas SET programada_para = TIMESTAMPADD(SECOND, -1, CURRENT_TIMESTAMP(3)) WHERE usuario_id = ?', [acceso.usuario.id]);
+    const defectuoso = { getConnection: async () => {
+      const conexion = await db.getConnection();
+      return new Proxy(conexion, { get(objeto, propiedad) {
+        if (propiedad === 'query') return async (sql, valores) => {
+          if (sql.startsWith('DELETE FROM usuarios WHERE')) throw new Error('Fallo SQL simulado');
+          return objeto.query(sql, valores);
+        };
+        const valor = objeto[propiedad];
+        return typeof valor === 'function' ? valor.bind(objeto) : valor;
+      } });
+    } };
+    await assert.rejects(ejecutarEliminacionesProgramadas(defectuoso), /Fallo SQL simulado/);
+    assert.equal((await db.query('SELECT usuario_id FROM eliminaciones_programadas WHERE usuario_id = ?', [acceso.usuario.id])).length, 1);
+    assert.equal((await db.query('SELECT id FROM usuarios WHERE id = ?', [acceso.usuario.id])).length, 1);
+    assert.equal(await ejecutarEliminacionesProgramadas(db), 1);
   });
 
   it('no convierte cuentas de operadores en estudiantes ni permite borrarlas desde este flujo', async () => {

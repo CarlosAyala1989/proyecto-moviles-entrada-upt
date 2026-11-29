@@ -6,11 +6,13 @@ import { ejecutarMigraciones } from './base_datos/migraciones.js';
 import { asegurarAdministradorInicial } from './base_datos/administrador_inicial.js';
 import { iniciarDepuracionPrivacidad } from './modulos/cuenta/retencion.js';
 import { asegurarAccesoGlobal } from './base_datos/variante_sin_google.js';
+import { ejecutarEliminacionesProgramadas } from './modulos/cuenta/eliminacion_programada.js';
 
 let servidor;
 let detenerDepuracion;
 try {
   await ejecutarMigraciones({ grupoConexiones });
+  await ejecutarEliminacionesProgramadas();
   await asegurarAccesoGlobal(grupoConexiones);
   await asegurarAdministradorInicial(grupoConexiones);
   await verificarConexionBaseDatos();

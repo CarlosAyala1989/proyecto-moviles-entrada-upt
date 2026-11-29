@@ -56,7 +56,7 @@ la causa subyacente. Para diagnosticar sin migrar ni modificar datos, ejecutar
 debe confirmar la conexión y las tablas; después, `/api/salud` debe responder 200.
 
 El Dockerfile instala Chromium y Tesseract, usa el usuario node y comprueba
-`/api/salud`. Al arrancar aplica migraciones, prepara GLOBAL y crea el administrador
+`/api/salud`. Al arrancar aplica migraciones, ejecuta los borrados ya vencidos, prepara GLOBAL y crea el administrador
 inicial si se proporcionan sus variables. Una clave de administrador existente
 no se reemplaza al redesplegar. El servidor de producción rechaza otra base que
 no sea `respaldoseguridad`, para evitar conectar por accidente con main.
@@ -96,14 +96,30 @@ La app enlaza directamente a `/eliminar-cuenta`. El portal obtiene un CAPTCHA,
 verifica código y contraseña con la API y crea una solicitud de 10 minutos para
 la cuenta existente. La contraseña no llega a una URL, cookie, registro o base de
 datos. No se inicia sesión en la app ni se registra una cuenta al verificar el
-borrado. Después se exige la confirmación ELIMINAR y el borrado es transaccional.
+borrado. Después se exige la confirmación ELIMINAR. La confirmación revoca inmediatamente
+las sesiones, los dispositivos, sus secretos y los QR; la cuenta queda inactiva.
+El borrado completo de la base operativa se programa para 30 días después, por
+decisión del responsable. El portal muestra la fecha y el estado PROGRAMADA,
+sin anunciar que la cuenta ya se borró. Volver a verificar o confirmar no
+prorroga el plazo. Una solicitud ya confirmada no se cancela mediante el portal.
 Se mantienen controles de origen, cookie HttpOnly/Secure/SameSite y comprobación
 de que la cuenta pertenece exclusivamente a estudiante.
 
-La retención sigue siendo 30 días. Los bloqueos institucionales se conservan por
-separado, seudonimizados, durante como máximo ese plazo. Configurar también los
-respaldos y logs externos con el máximo de 30 días. La política y el aviso de la
-app son la versión 1.3 y explican intranet y ausencia de GPS.
+La migración 018 crea la cola SQL persistente. La tarea se ejecuta al arrancar y
+cada minuto; al vencer la fecha realiza el borrado transaccional e idempotente.
+La cuenta no puede reactivarse mediante el registro de intranet durante la espera.
+Tras el borrado no se conserva una referencia HMAC de bloqueo del flujo nuevo.
+El código de eliminación inmediata de Google se mantiene solo para pruebas heredadas.
+El comprobante, ya sin identidad, puede consultarse hasta un día después de la
+fecha programada. La cookie de comprobante dura como máximo 31 días; la
+verificación inicial para confirmar continúa caducando en 10 minutos.
+
+La depuración de registros sigue siendo de 30 días. Configurar también los
+respaldos y logs externos con máximo de 30 días. Al restaurar un respaldo,
+conservar las solicitudes y ejecutar los borrados vencidos antes de habilitar
+acceso; no reactivar cuentas eliminadas. Política y aviso: versión 1.4.
+`npm run privacidad:depurar` procesa también la cola; no adelanta las fechas.
+`GET /api` expone `eliminacion_cuenta_plazo_dias: 30` para comprobar el despliegue.
 
 ## Operación y revisión Apple
 

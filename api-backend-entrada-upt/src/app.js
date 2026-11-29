@@ -79,6 +79,7 @@ export function crearAplicacion({
       version: '1.0.0',
       autenticacion_estudiante: soloIntranet ? 'INTRANET' : 'INTRANET_GOOGLE',
       geocerca: !sinGeocerca,
+      eliminacion_cuenta_plazo_dias: soloIntranet ? 30 : 0,
     });
   });
 

@@ -14,6 +14,7 @@ describe('Modelo de datos', () => {
       'configuraciones_sistema',
       'credenciales_acceso',
       'dispositivos',
+      'eliminaciones_programadas',
       'incidencias_seguridad',
       'intentos_inicio_sesion',
       'migraciones_aplicadas',

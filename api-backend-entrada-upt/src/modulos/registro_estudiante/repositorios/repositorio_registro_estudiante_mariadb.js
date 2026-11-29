@@ -18,6 +18,8 @@ export class RepositorioRegistroEstudianteMariaDb {
       const [existente] = await conexion.query('SELECT * FROM usuarios WHERE codigo_institucional = ? FOR UPDATE', [codigo]);
       let usuarioId = existente?.id;
       if (existente) {
+        const [pendiente] = await conexion.query('SELECT programada_para FROM eliminaciones_programadas WHERE usuario_id = ?', [usuarioId]);
+        if (pendiente) throw new ErrorHttp({ codigo: 'CUENTA_EN_ELIMINACION', mensaje: 'La cuenta tiene una eliminación confirmada. El acceso está revocado y se borrará definitivamente a los 30 días de la solicitud.', estadoHttp: 403 });
         const roles = await conexion.query('SELECT r.nombre FROM usuarios_roles ur JOIN roles r ON r.id = ur.rol_id WHERE ur.usuario_id = ?', [usuarioId]);
         if (roles.some(({ nombre }) => nombre !== 'ESTUDIANTE')) throw errorConflicto();
         await conexion.query(

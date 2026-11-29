@@ -7,6 +7,7 @@ const tablasRequeridas = [
   'configuraciones_sistema',
   'credenciales_acceso',
   'dispositivos',
+  'eliminaciones_programadas',
   'intentos_inicio_sesion',
   'migraciones_aplicadas',
   'notificaciones_usuario',
